@@ -95,6 +95,22 @@ ${LIGHT_COMMON}
 FOG_GLSL
 #endif
 
+// The ground's colour is built from noise, and noise finer than a pixel does not average out by
+// itself: far away it turns into grains that crawl as the camera moves. So every layer of it is
+// faded to its mean as it shrinks below the pixel (fp: the pixel's size on the ground, in p's units).
+float soften(float fp){ return 1. - smoothstep(.3, .75, fp); }
+float fbmF(vec2 p, float fp){
+  float a = .5, s = 0.;
+  for (int i = 0; i < 4; i++){
+    float w = soften(fp);
+    s += a * (w > 0. ? mix(.5, vnoise2(p), w) : .5);
+    p = p * 2.03 + 17.1; fp *= 2.03; a *= .5;
+  }
+  return s / .9375;
+}
+// a thin line in the noise (where it crosses .5), kept as wide as a pixel and dimmed to match
+float vein(float n, float w, float g){ return smoothstep(w + g, 0., abs(n - .5)) * w / (w + g); }
+
 // Three bands of procedural micro-relief, each faded out before it would alias.
 vec3 detailNormal(vec3 N, vec2 xz, float foot){
   vec2 g = vec2(0.);
@@ -115,7 +131,12 @@ void main(){
   float dist = length(vView);
   vec3 V = -vView / dist;
   vec2 xz = vWorld.xz;
-  float foot = dist * uPixelAngle / max(dot(N, V), .12);
+  // the pixel's size on the ground: across the view it is the distance times the pixel's angle,
+  // along the view it stretches without limit toward the horizon. The geometric mean of the two
+  // fades detail early enough to stop the crawling without flattening the middle distance.
+  float across = dist * uPixelAngle;
+  vec2 fw = fwidth(xz);
+  float foot = sqrt(across * max(max(fw.x, fw.y), across));
   vec3 Nd = detailNormal(N, xz, foot);
   float sh = shadowAt(xz);
   float mu0 = max(dot(Nd, uSun), 0.);
@@ -124,7 +145,7 @@ void main(){
   vec3 col;
 
 #ifdef STYLE_MOON
-  float big = fbm2d(xz / 210.), mid = fbm2d(xz / 11. + 3.), fine = vnoise2(xz * 5.);
+  float big = fbmF(xz / 210., foot / 210.), mid = fbmF(xz / 11. + 3., foot / 11.), fine = mix(.5, vnoise2(xz * 5.), soften(foot * 5.));
   float alb = .17 * (.66 + .68 * big) * (.82 + .36 * mid) * (.9 + .2 * fine);
   vec3 albedo = alb * vec3(1., .972, .935);
   // regolith: strong backscatter, almost no limb darkening
@@ -135,9 +156,9 @@ void main(){
 #endif
 
 #ifdef STYLE_MARS
-  float big = fbm2d(xz / 70.), mid = fbm2d(xz / 6. + 9.), fine = vnoise2(xz * 7.);
+  float big = fbmF(xz / 70., foot / 70.), mid = fbmF(xz / 6. + 9., foot / 6.), fine = mix(.5, vnoise2(xz * 7.), soften(foot * 7.));
   vec3 albedo = mix(vec3(.33, .155, .08), vec3(.5, .27, .14), big);
-  albedo = mix(albedo, vec3(.13, .075, .055), smoothstep(.56, .78, fbm2d(xz / 17. + 40.)) * .7);
+  albedo = mix(albedo, vec3(.13, .075, .055), smoothstep(.56, .78, fbmF(xz / 17. + 40., foot / 17.)) * .7);
   albedo *= (.85 + .3 * mid) * (.93 + .14 * fine);
   vec3 sunH = normalize(vec3(uSun.x, 0., uSun.z));
   vec3 amb = uAmbient * (.45 + .55 * Nd.y) + vec3(.2, .3, .5) * .1 * pow(max(dot(Nd, sunH), 0.), 2.);
@@ -145,11 +166,11 @@ void main(){
 #endif
 
 #ifdef STYLE_ICE
-  float big = fbm2d(xz / 90.), mid = fbm2d(xz / 7. + 5.);
+  float big = fbmF(xz / 90., foot / 90.), mid = fbmF(xz / 7. + 5., foot / 7.);
   vec3 albedo = vec3(.84, .89, .96) * (.88 + .16 * big) * (.94 + .1 * mid);
   // hairline fractures showing deeper, bluer ice
-  float vein = smoothstep(.022, 0., abs(fbm2d(xz / 31. + 12.) - .5)) + smoothstep(.012, 0., abs(fbm2d(xz / 6.3 + 50.) - .5)) * .6;
-  albedo = mix(albedo, vec3(.3, .55, .85), clamp(vein, 0., 1.) * .55);
+  float veins = vein(fbmF(xz / 31. + 12., foot / 31.), .022, foot / 31. * 1.5) + vein(fbmF(xz / 6.3 + 50., foot / 6.3), .012, foot / 6.3 * 1.5) * .6;
+  albedo = mix(albedo, vec3(.3, .55, .85), clamp(veins, 0., 1.) * .55);
   // light bleeds through ice: shadows stay luminous and blue
   vec3 amb = uAmbient * (.55 + .45 * Nd.y) + vec3(1., .88, .66) * .05 * max(dot(Nd, uFill), 0.);
   float wrap = max((dot(Nd, uSun) + .25) / 1.25, 0.);
@@ -171,14 +192,22 @@ void main(){
 }`;
 
 const ROCK_VERT = /* glsl */ `
-uniform float uPlanetR;
+uniform float uPlanetR, uPixelAngle;
+varying float vFade;
 varying vec3 vNormal;
 varying vec3 vView;
 varying vec2 vBase;
 varying float vShade;
 void main(){
   vec4 wp = instanceMatrix * vec4(position, 1.0);
-  vBase = (instanceMatrix * vec4(0., 0., 0., 1.)).xz;
+  vec4 centre = instanceMatrix * vec4(0., 0., 0., 1.);
+  vBase = centre.xz;
+  // A rock smaller than a pixel is drawn in one frame and missed in the next, which reads as
+  // specks jumping about on the far ground. Keep every rock at least a pixel and a half across and
+  // let the small ones fade out instead: a far rock becomes a faint steady dot, then nothing.
+  float px = 2. * length(instanceMatrix[0].xyz) / (distance(centre.xyz, cameraPosition) * uPixelAngle);
+  wp.xyz = centre.xyz + (wp.xyz - centre.xyz) * max(1., 1.5 / px);
+  vFade = smoothstep(.4, 2.6, px);
   vNormal = normalize(mat3(instanceMatrix) * normal);
   // darker toward the base, where a rock sits in its own shade and dust
   vShade = smoothstep(-.9, .3, position.y);
@@ -190,6 +219,7 @@ void main(){
 const ROCK_FRAG = /* glsl */ `
 precision highp float;
 uniform vec3 uAlbedo;
+varying float vFade;
 varying vec3 vNormal;
 varying vec3 vView;
 varying vec2 vBase;
@@ -214,7 +244,7 @@ void main(){
 #ifdef FOG
   col = mix(col, fogColor(-V), 1. - exp(-dist / uFogDist));
 #endif
-  gl_FragColor = vec4(col, 1.);
+  gl_FragColor = vec4(col, vFade);
 }`;
 
 const BUMPS: Record<TerrainStyle, [string, string, string]> = {
@@ -346,6 +376,7 @@ export class Terrain {
       fragmentShader: ROCK_FRAG.replace('FOG_GLSL', cfg.fogGLSL ?? ''),
       uniforms: { ...shared, uAlbedo: { value: new THREE.Vector3(rc.r, rc.g, rc.b) } },
       defines: { ...defines, ROCK_SUN: cfg.style === 'moon' ? '1.5' : '1.0', ROCK_AMB: '1.0' },
+      transparent: true, // only so that far rocks can fade; near ones are opaque and still write depth
     });
     const inst = new THREE.InstancedMesh(rockGeo, this.rockMaterial, rocks.length);
     const m = new THREE.Matrix4(), qq = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), pp = new THREE.Vector3();

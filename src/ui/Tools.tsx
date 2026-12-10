@@ -186,6 +186,13 @@ function SettingsSheet() {
         onChange={(quality) => s.set({ quality })}
       />
       {pending && <button className="pill wide" onClick={() => location.reload()}>Reload to apply</button>}
+      <Choice<'60' | '30'>
+        label="Frame rate"
+        value={s.fps === 30 ? '30' : '60'}
+        options={[{ id: '60', name: '60 · smooth' }, { id: '30', name: '30 · lighter' }]}
+        onChange={(v) => s.set({ fps: v === '30' ? 30 : 60 })}
+      />
+      <p className="sheet-note">{s.fps === 30 ? 'Half the work for the device: steadier and sharper on a TV or an older phone.' : 'Try 30 if the picture stutters or looks soft.'}</p>
       <p className="sheet-foot">Space pause · ← → viewpoints · W A S D drift · M mute · B breathe · F full screen</p>
       <p className="sheet-foot">Planet textures: Solar System Scope (CC BY 4.0). Lunar elevation: NASA SVS. Music is generated live in your browser.</p>
     </Sheet>

@@ -23,6 +23,8 @@ export interface Settings {
   /** camera pace in Free Wander and Stillness */
   speed: number;
   quality: QualityPref;
+  /** frame-rate ceiling */
+  fps: 60 | 30;
   reflections: boolean;
   breathing: boolean;
   /** seconds for one full breath of the guide (in, hold, out, rest) */
@@ -44,6 +46,7 @@ export const useSettings = create<Settings>()(
       motion: prefersReducedMotion ? 'gentle' : 'full',
       speed: 1,
       quality: 'auto',
+      fps: 60,
       reflections: true,
       breathing: false,
       breath: 14,

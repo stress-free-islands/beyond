@@ -31,6 +31,8 @@ export class Engine {
   pixelRatio = 1;
   /** frames-per-second estimate, for the adaptive resolution and the dev overlay */
   fps = 60;
+  /** frame-rate ceiling. 30 halves the work on a slow device, and this camera is slow enough to suit it. */
+  maxFps = 60;
 
   private locales = new Map<LocaleId, Locale>();
   private loading = new Map<LocaleId, Promise<Locale>>();
@@ -149,6 +151,9 @@ export class Engine {
 
   private frame(now: number) {
     const ms = now - this.last;
+    // Hold to the ceiling by sitting out display refreshes that come too soon (every other one for
+    // 30 on a 60 Hz screen, or for 60 on a 120 Hz one). The margin absorbs timer jitter.
+    if (ms < 1000 / this.maxFps - 4) return;
     this.last = now;
     this.tick(Math.min(ms / 1000, 0.1), ms);
   }
@@ -189,14 +194,24 @@ export class Engine {
     this.adapt(ms);
   }
 
+  /** The ceiling moved, so what counted as a slow frame has too: start judging afresh. */
+  frameRateChanged() {
+    this.frameMs = 1000 / this.maxFps;
+    this.slowFor = 0;
+    this.fastFor = 0;
+    this.raiseAfter = 0;
+    this.raiseHold = 30;
+  }
+
   /** Trade resolution for smoothness: a steady frame rate matters more here than pixel count. */
   private adapt(ms: number) {
     this.frameMs += (ms - this.frameMs) * 0.05;
     this.fps = 1000 / this.frameMs;
     if (ms > 250) return; // tab was hidden or a load hitch; not representative
     const max = this.quality.maxPixelRatio, min = Math.min(0.6, max);
-    if (this.frameMs > 21) { this.slowFor += ms; this.fastFor = 0; }
-    else if (this.frameMs < 17.5) { this.fastFor += ms; this.slowFor = 0; }
+    const budget = 1000 / this.maxFps;
+    if (this.frameMs > budget * 1.26) { this.slowFor += ms; this.fastFor = 0; }
+    else if (this.frameMs < budget * 1.05) { this.fastFor += ms; this.slowFor = 0; }
     else { this.slowFor = 0; this.fastFor = 0; }
     if (this.slowFor > 1200 && this.pixelRatio > min) {
       this.pixelRatio = Math.max(min, this.pixelRatio * 0.86);

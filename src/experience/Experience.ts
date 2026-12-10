@@ -605,6 +605,10 @@ export class Experience {
     this.motion = s.motion;
     this.director.motion = MOTION[s.motion];
     this.director.speed = s.speed;
+    if (this.engine.maxFps !== s.fps) {
+      this.engine.maxFps = s.fps;
+      this.engine.frameRateChanged();
+    }
     this.audio.setVolume(s.volume);
     this.audio.setMuted(s.muted);
     this.setScene(this.sceneEnv);

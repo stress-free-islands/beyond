@@ -109,6 +109,12 @@ export class MoonSurfaceLocale extends SurfaceLocale {
 
   textureFiles() { return this.earth.textureFiles(); }
 
+  dispose() {
+    // the Earth owns a baked atmosphere table that the generic clean-up cannot see
+    this.earth.dispose();
+    super.dispose();
+  }
+
   update(dt: number, time: number, camera: THREE.PerspectiveCamera, viewportH: number) {
     // p animates an Earthrise: 0 = below the hills, 1 = riding high
     const el = THREE.MathUtils.lerp(-4.2, 11.5, smooth(0, 1, this.param));

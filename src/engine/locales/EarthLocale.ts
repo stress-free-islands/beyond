@@ -40,6 +40,12 @@ export class EarthLocale extends Locale {
     return [...this.earth.textureFiles(), ...this.moon.textureFiles()];
   }
 
+  dispose() {
+    // the Earth owns a baked atmosphere table that the generic clean-up cannot see
+    this.earth.dispose();
+    super.dispose();
+  }
+
   update(dt: number, time: number, camera: THREE.PerspectiveCamera, viewportH: number) {
     this.earth.update(dt, time, camera, this.sunDir, viewportH);
     this.moon.update(camera, this.sunDir, viewportH);

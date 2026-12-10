@@ -49,7 +49,7 @@ export class JupiterLocale extends GiantLocale {
     super(ctx);
     dirFromAzEl(0, 3, this.sunDir);
     this.sunLook = { radiusDeg: 0.09, intensity: 1, glow: 0.9, color: [1, 0.96, 0.9] };
-    this.files = [`jupiter_${ctx.quality.mid}.jpg`];
+    this.files = ['jupiter_4k.jpg'];
     this.planet = new GasGiant(ctx.quality, {
       texture: this.files[0], oblate: 0.935, flow: 0.014, turbulence: 0.0045,
       rim: [0.8, 0.72, 0.6], rimPower: 3.2, rimStrength: 0.1, tint: [1, 0.98, 0.95], saturation: 1.2, gain: 0.8, sunE: SUN_E, dot: 0xf2dcc0,
@@ -77,7 +77,7 @@ export class SaturnLocale extends GiantLocale {
     super(ctx);
     dirFromAzEl(0, 16, this.sunDir);
     this.sunLook = { radiusDeg: 0.06, intensity: 1, glow: 0.85, color: [1, 0.96, 0.9] };
-    this.files = [`saturn_${ctx.quality.mid}.jpg`, 'saturn_ring.png'];
+    this.files = ['saturn_4k.jpg', 'saturn_ring.png'];
     const inner = 1.236, outer = 2.327;
     this.planet = new GasGiant(ctx.quality, {
       texture: this.files[0], oblate: 0.902, flow: 0.004, turbulence: 0.0012,
