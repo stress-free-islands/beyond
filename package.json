@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "serve": "npm run build && vite preview --host --port 4273 --strictPort",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -25,6 +26,7 @@
     "puppeteer-core": "^26.1.0",
     "sharp": "^0.35.6",
     "typescript": "^7.0.2",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "vite-plugin-pwa": "^2.0.0"
   }
 }

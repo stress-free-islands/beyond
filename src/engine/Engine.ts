@@ -42,6 +42,11 @@ export class Engine {
   private frameMs = 16;
   private slowFor = 0;
   private fastFor = 0;
+  /** a change of canvas size is only ever applied at the start of a frame, never after one is drawn */
+  private sizeDirty = false;
+  /** after resolution has had to drop, how long (seconds) to wait before trying a higher one again */
+  private raiseHold = 30;
+  private raiseAfter = 0;
   private ctx: LocaleCtx;
   private resizeObserver: ResizeObserver;
 
@@ -57,7 +62,9 @@ export class Engine {
     this.scene.add(this.sky.group, this.sun.mesh);
     this.post = new Post(this.renderer, this.scene, this.camera, this.quality);
     this.ctx = { renderer: this.renderer, assets: this.assets, quality: this.quality, sky: this.sky };
-    this.resizeObserver = new ResizeObserver(() => this.resize());
+    // Resizing a canvas clears it. Doing that after the frame has been drawn (which is when a
+    // ResizeObserver fires) would present one black frame, so only note it here.
+    this.resizeObserver = new ResizeObserver(() => { this.sizeDirty = true; });
     this.resizeObserver.observe(canvas);
     this.resize();
   }
@@ -148,6 +155,10 @@ export class Engine {
 
   private tick(dt: number, ms: number) {
     this.time += dt;
+    if (this.sizeDirty) {
+      this.sizeDirty = false;
+      this.resize(true);
+    }
     this.onFrame?.(dt, this.time);
     const loc = this.current;
     const cam = this.camera;
@@ -190,17 +201,21 @@ export class Engine {
     if (this.slowFor > 1200 && this.pixelRatio > min) {
       this.pixelRatio = Math.max(min, this.pixelRatio * 0.86);
       this.slowFor = 0;
-      this.applySize();
-    } else if (this.fastFor > 6000 && this.pixelRatio < max) {
+      // Do not hunt: each time the resolution has to come down, wait twice as long before trying
+      // to raise it again, so a device on the edge settles instead of stepping up and down.
+      this.raiseAfter = this.time + this.raiseHold;
+      this.raiseHold = Math.min(this.raiseHold * 2, 900);
+      this.sizeDirty = true;
+    } else if (this.fastFor > 6000 && this.pixelRatio < max && this.time >= this.raiseAfter) {
       this.pixelRatio = Math.min(max, this.pixelRatio * 1.08);
       this.fastFor = 0;
-      this.applySize();
+      this.sizeDirty = true;
     }
   }
 
-  resize() {
+  resize(force = false) {
     const w = Math.max(1, this.canvas.clientWidth), h = Math.max(1, this.canvas.clientHeight);
-    if (w === this.width && h === this.height) return;
+    if (w === this.width && h === this.height && !force) return;
     this.width = w;
     this.height = h;
     this.camera.aspect = w / h;

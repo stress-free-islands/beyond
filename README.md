@@ -43,8 +43,17 @@ npm run preview    # serve the production build
 ```
 
 `dist/` can be hosted on any static host (the build uses relative paths, so it also works from a sub-folder).
-WebGL 2 is required. To try the build on a phone on the same Wi-Fi: `npx vite preview --host 0.0.0.0 --port 4273`,
-then open `http://<this computer's address>:4273/`.
+WebGL 2 is required.
+
+To open it from a phone or TV on the same Wi-Fi, run `npm run serve`: it builds the app and serves the build on
+port 4273 for the whole network; open the `Network:` address it prints.
+
+**Install it as an app.** Beyond is a progressive web app. On an iPhone or iPad open it in Safari, tap Share, then
+*Add to Home Screen*; on Android, an Android-based TV or desktop Chrome use the browser's *Install* (or *Add to
+Home screen*) option. The installed app opens full screen with its own icon. A service worker keeps the app itself
+(about 1 MB) and every place you have already visited available offline; the planet textures are cached the first
+time each is loaded, not all up front. Offline caching and the Install prompt need a secure address (`https`, as on
+GitHub Pages, or `localhost`); from a plain `http://` LAN address *Add to Home Screen* still gives you the icon.
 
 ## What is in it
 
@@ -112,7 +121,7 @@ src/
   audio/        generative soundscapes
   state/        Zustand stores (settings are persisted)
   ui/           React screens, HUD, panels
-scripts/        asset pipeline and headless-Chrome dev helpers (screenshots, click-through smoke test, README media)
+scripts/        asset pipeline, app icons, and headless-Chrome dev helpers (screenshots, smoke test, README media)
 docs/media/     the images and clips on this page; regenerate with `node scripts/readme-media.mjs` (needs ffmpeg)
 ```
 
