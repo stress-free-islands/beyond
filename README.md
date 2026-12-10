@@ -8,6 +8,8 @@
 An immersive, browser-based space experience: slow cinematic journeys, free exploration and stillness, with
 generative music. Everything runs client-side; there is no backend and no account.
 
+**Live: <https://stress-free-islands.github.io/beyond/>**
+
 ## A look
 
 The clips below are time-lapses, 2 to 16 times faster than the app plays. Beyond itself moves slowly on purpose.
@@ -143,5 +145,10 @@ Textures in `public/textures` were prepared with `scripts/build-assets.mjs` from
 
 Mars, Enceladus, the lunar surface, the skies and all sound are procedural.
 The same attribution is shown in the app, at the foot of the Comfort sheet.
+
+## Licence
+
+The code is licensed under the [Apache License 2.0](LICENSE). The bundled textures and fonts keep their own
+licences, listed above and in [NOTICE](NOTICE).
 
 Beyond is a place to rest and look. It is not a scientific simulator, and it is not a medical or mental-health treatment.

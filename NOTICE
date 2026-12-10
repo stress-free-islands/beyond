@@ -1,0 +1,19 @@
+Beyond — a space meditation
+Copyright 2026 stress-free-islands
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). That licence covers the source code
+in this repository and the media generated from it (procedural worlds, soundscapes, icons, and the
+images and clips in docs/media).
+
+Third-party material distributed with this project keeps its own terms:
+
+- Planet textures in public/textures (Earth day, night, clouds, specular and normal maps; the Moon;
+  Jupiter; Saturn and its rings; Neptune) are derived from Solar System Scope textures,
+  https://www.solarsystemscope.com/textures/, licensed under Creative Commons Attribution 4.0
+  International (CC BY 4.0). They were resized and re-encoded for this project.
+- The Moon's normal map is derived from lunar elevation data in NASA's Scientific Visualization
+  Studio CGI Moon Kit, https://svs.gsfc.nasa.gov/4720.
+- The typefaces Cormorant Garamond and Jost are bundled through Fontsource under the SIL Open Font
+  License 1.1.
+- The tone-mapping function in src/engine/post.ts is the ACES filmic fit by Stephen Hill, MIT
+  licence, as used by three.js.
