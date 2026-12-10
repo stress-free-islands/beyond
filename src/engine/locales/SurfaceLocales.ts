@@ -287,6 +287,8 @@ export class EnceladusLocale extends SurfaceLocale {
       rings: { inner, outer, texture: null },
     });
     this.rings = new Rings(inner, outer, 0.902, SUN_E);
+    this.saturn.setFar();
+    this.rings.setFar();
     this.saturn.group.add(this.rings.mesh);
     // Saturn spans almost thirty degrees of this sky; Enceladus orbits in the ring plane, so the rings are a blade of light
     const D = 9e5;

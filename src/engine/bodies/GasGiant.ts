@@ -4,6 +4,19 @@ import type { Assets } from '../assets';
 import type { Quality } from '../quality';
 import { GlowDot } from './Earth';
 
+// Seen from the surface of a moon, the planet hangs hundreds of thousands of units away while the
+// camera's near plane is a hand's width from the lens. At that range the depth buffer has only a
+// few steps left across the whole planet, so the globe and its rings cannot be told apart by depth
+// and fight pixel by pixel: specks crawling over the disc. A far body therefore does not use its
+// true depth. Each of its parts is given one fixed depth just in front of the sky (FAR_Z, as a
+// fraction of the far plane): behind all terrain, the rings a step nearer than the globe. Which
+// part of the rings the globe hides is worked out geometrically in the ring shader instead.
+const FAR_DEPTH = /* glsl */ `
+#ifdef FAR_Z
+  gl_Position.z = gl_Position.w * FAR_Z;
+#endif`;
+const FAR_Z_GLOBE = '0.999992', FAR_Z_RINGS = '0.999988';
+
 const VERT = /* glsl */ `
 uniform float uOblate;
 varying vec2 vUv;
@@ -15,6 +28,7 @@ void main(){
   vPos = position * vec3(1., uOblate, 1.);
   vNrm = normalize(position / vec3(1., uOblate, 1.));
   gl_Position = projectionMatrix * modelViewMatrix * vec4(vPos, 1.0);
+  ${FAR_DEPTH}
 }`;
 
 const FRAG = /* glsl */ `
@@ -182,6 +196,12 @@ export class GasGiant {
     this.mat.uniforms.tMap.value = await assets.texture(this.look.texture, { srgb: true, anisotropy: this.quality.anisotropy });
   }
 
+  /** Call once for a planet that hangs in a surface's sky: see FAR_DEPTH. */
+  setFar() {
+    this.mat.defines.FAR_Z = FAR_Z_GLOBE;
+    this.mat.needsUpdate = true;
+  }
+
   setRingTexture(tex: THREE.Texture) {
     this.mat.uniforms.tRing.value = tex;
   }
@@ -222,6 +242,7 @@ void main(){
   vPos = position;
   vR = aR;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  ${FAR_DEPTH}
 }`;
 
 const RING_FRAG = /* glsl */ `
@@ -232,25 +253,10 @@ uniform float uSunE, uOblate;
 varying vec3 vPos;
 varying float vR;
 const float PI = 3.14159265359;
+const int STRIPS = 6;
 void main(){
   vec3 V = normalize(uCam - vPos);
   float muV = max(abs(V.y), .05), muS = max(abs(uSun.y), .08);
-  // Seen edge-on, opacity is a very steep function of density, so a hairline gap would shimmer.
-  // Evaluate it at several points across the pixel and average the results instead.
-  float w = fwidth(vR);
-  vec4 t = vec4(0.);
-  float a = 0., alphaView = 0., through = 0.;
-  for (int i = 0; i < 5; i++){
-    float u = vR + (float(i) - 2.) * .2 * w;
-    vec4 s = texture2D(tRing, vec2(u, .5));
-    float ai = s.a * smoothstep(0., .004, u) * smoothstep(1., .996, u);
-    float taui = -log(max(1. - ai * .98, 1e-3));
-    t += s; a += ai;
-    alphaView += 1. - exp(-taui / muV);
-    through += exp(-taui / muS);
-  }
-  t *= .2; a *= .2; alphaView *= .2; through *= .2;
-  if (alphaView < .002) discard;
   // the planet's shadow across the rings
   vec3 sq = vec3(1., 1. / uOblate, 1.);
   vec3 p = vPos * sq;
@@ -258,23 +264,47 @@ void main(){
   float b = dot(p, l);
   float shadow = 1.;
   if (b < 0.) shadow = smoothstep(.985, 1.02, sqrt(max(dot(p, p) - b * b, 0.)));
+  // the part of the rings behind the globe: where the line of sight to this point passes through
+  // the planet. Found from the geometry, so it is exact at any distance and its edge can be soft.
+  vec3 eye = uCam * sq, ray = p - eye;
+  float miss = length(eye + ray * clamp(-dot(eye, ray) / dot(ray, ray), 0., 1.));
+  float seen = smoothstep(-.7, .7, (miss - 1.) / max(fwidth(miss), 1e-5));
+  if (seen <= 0.) discard;
   float c = dot(V, uSun);
   float back = .62 + .38 * pow(max(c, 0.), 3.);
   float fwd = pow(max(-c, 0.), 5.);
-  float S;
-  if (V.y * uSun.y > 0.){
-    // sunlit face: dense rings reflect, tenuous ones glow when looking toward the sun
-    S = back + fwd * (1. - a) * 1.6;
-  } else {
+  bool lit = V.y * uSun.y > 0.;
+  // Seen near edge-on, opacity is a very steep function of density: a faint ringlet turns solid, so
+  // a pixel is either fully in it or not, and its edge breaks into stair-steps and dashes. Split the
+  // pixel into strips across the rings instead, read the average density of each strip (the gradient
+  // picks the matching mip level), shade each strip, and average the results. The average is taken
+  // through the same reversible tone curve the final pass uses for its edges: the rings can be many
+  // times brighter than white, and averaged plainly a sixth of that is still white, which would
+  // leave the edge as hard as before.
+  float w = fwidth(vR);
+  vec2 strip = vec2(w / float(STRIPS), 0.);
+  vec3 sum = vec3(0.);
+  float alpha = 0.;
+  for (int i = 0; i < STRIPS; i++){
+    float u = vR + ((float(i) + .5) / float(STRIPS) - .5) * w;
+    vec4 s = textureGrad(tRing, vec2(u, .5), strip, vec2(0.));
+    float a = s.a * smoothstep(0., .004, u) * smoothstep(1., .996, u);
+    float tau = -log(max(1. - a * .98, 1e-3));
+    float alphaView = 1. - exp(-tau / muV);
+    // sunlit face: dense rings reflect, tenuous ones glow when looking toward the sun.
     // dark face: only light filtering through; thin rings shine, the dense B ring goes nearly black
-    S = through * (1.5 + fwd * 6.) + .04;
+    float S = lit ? back + fwd * (1. - a) * 1.6 : exp(-tau / muS) * (1.5 + fwd * 6.) + .04;
+    // the map's colour is only meaningful where the rings are dense; thin dusty lanes scatter a neutral warm grey
+    vec3 tint = mix(vec3(.74, .7, .64), s.rgb, smoothstep(.1, .55, a));
+    // planet-shine keeps the shadowed arc from going flat black
+    vec3 col = tint * (S * shadow * uSunE / PI * 1.05 + .006 * uSunE * (1. - shadow)) * alphaView;
+    sum += col / (1. + max(col.r, max(col.g, col.b)));
+    alpha += alphaView;
   }
-  // the map's colour is only meaningful where the rings are dense; thin dusty lanes scatter a neutral warm grey
-  vec3 tint = mix(vec3(.74, .7, .64), t.rgb, smoothstep(.1, .55, a));
-  vec3 col = tint * S * shadow * uSunE / PI * 1.05;
-  // planet-shine keeps the shadowed arc from going flat black
-  col += tint * .006 * uSunE * (1. - shadow);
-  gl_FragColor = vec4(col, alphaView);
+  sum *= seen / float(STRIPS); alpha *= seen / float(STRIPS);
+  if (alpha < .002) discard;
+  // colour already multiplied by opacity (the material blends it that way)
+  gl_FragColor = vec4(sum / max(1. - max(sum.r, max(sum.g, sum.b)), 1e-3), alpha);
 }`;
 
 export class Rings {
@@ -282,12 +312,16 @@ export class Rings {
   readonly mat: THREE.ShaderMaterial;
   constructor(readonly inner: number, readonly outer: number, oblate: number, sunE: number) {
     const SEG = 512;
+    // The mesh reaches a little past both edges of the rings (aR runs from -MARGIN to 1 + MARGIN and
+    // the shader draws nothing outside 0..1), so that a pixel whose centre falls just outside still
+    // gets its share of the edge. Without it the outline is cut by the mesh and cannot be smoothed.
+    const MARGIN = 0.12, width = outer - inner, r0 = inner - MARGIN * width, r1 = outer + MARGIN * width;
     const pos = new Float32Array((SEG + 1) * 2 * 3), aR = new Float32Array((SEG + 1) * 2);
     const idx: number[] = [];
     for (let i = 0; i <= SEG; i++) {
       const a = (i / SEG) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
-      pos.set([c * inner, 0, s * inner, c * outer, 0, s * outer], i * 6);
-      aR.set([0, 1], i * 2);
+      pos.set([c * r0, 0, s * r0, c * r1, 0, s * r1], i * 6);
+      aR.set([-MARGIN, 1 + MARGIN], i * 2);
       if (i < SEG) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
     }
     const g = new THREE.BufferGeometry();
@@ -305,12 +339,18 @@ export class Rings {
         uOblate: { value: oblate },
       },
       transparent: true,
+      premultipliedAlpha: true,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     this.mesh = new THREE.Mesh(g, this.mat);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 5;
+  }
+  /** Call once for rings around a planet that hangs in a surface's sky: see FAR_DEPTH. */
+  setFar() {
+    this.mat.defines = { ...this.mat.defines, FAR_Z: FAR_Z_RINGS };
+    this.mat.needsUpdate = true;
   }
   update(sunLocal: THREE.Vector3, camLocal: THREE.Vector3) {
     (this.mat.uniforms.uSun.value as THREE.Vector3).copy(sunLocal);
