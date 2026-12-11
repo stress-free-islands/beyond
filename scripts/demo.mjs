@@ -1,7 +1,10 @@
 // Records the demo film: the real app, driven like a visitor would drive it, captured frame by frame.
-//   node scripts/demo.mjs <out-dir> [--only=open,moon] [--dpr=2] [--base=http://127.0.0.1:4273/] [--fps=30]
+//   node scripts/demo.mjs <out-dir> [--only=open,moon] [--size=1280x720] [--dpr=2] [--base=http://127.0.0.1:4273/] [--fps=30]
 // The page is laid out at 1280x720 and photographed at --dpr times that (2560x1440 by default), so
 // the interface reads clearly in a video and the picture is supersampled when scaled to 1080p.
+// A tall --size films the phone layout instead, with finger touches in place of the mouse pointer:
+// --size=390x844 (photographed at 3x, 1170x2532: an iPhone screen), keeping clear of the notch and
+// the home bar by --insets=47,34 (top,bottom).
 // Writes <out-dir>/<scene>/f00000.jpg ... and <out-dir>/scenes.json (frame counts and cue times).
 // scripts/demo-music.mjs records the music and scripts/demo-build.mjs turns all of it, with a
 // narration, into the finished video.
@@ -22,15 +25,19 @@ const opt = (k, d) => (args.find((a) => a.startsWith(`--${k}=`)) ?? `--${k}=${d}
 if (!out) { console.error('usage: node scripts/demo.mjs <out-dir> [--only=a,b] [--dpr=2] [--base=url] [--fps=30]'); process.exit(1); }
 const base = opt('base', 'http://127.0.0.1:4273/');
 const FPS = Number(opt('fps', '30'));
-const DPR = Number(opt('dpr', '2'));
+const [W, H] = opt('size', '1280x720').split('x').map(Number);
+const PHONE = H > W;
+const DPR = Number(opt('dpr', PHONE ? '3' : '2'));
+const INSETS = opt('insets', PHONE ? '47,34' : '0,0').split(',').map(Number);
 const only = opt('only', '').split(',').filter(Boolean);
-const LIFT = Number(opt('lift', '1.8')); // how far the Enceladus shot tilts up at its end (pixels of drag a frame at the peak)
-const W = 1280, H = 720, FRAME = 1000 / FPS;
+const LIFT = Number(opt('lift', '1.8')); // how far the Enceladus shot tilts up at its end (pixels of drag a frame at the peak, on a 720-high screen)
+const YAW = opt('yaw', '9,9').split(',').map(Number); // degrees the Moon and Mars shots are turned on a tall screen
+const FRAME = 1000 / FPS;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ease = (t) => t * t * (3 - 2 * t);
 
 // ---------------------------------------------------------------------------------- the page's clock
-const CLOCK = () => {
+const CLOCK = (phone) => {
   const RealDate = Date, realTimeout = window.setTimeout.bind(window);
   const epoch = RealDate.now();
   let now = 0, ids = 1;
@@ -99,22 +106,40 @@ const CLOCK = () => {
       .demo-end .wordmark { margin: 0; font-size: 132px; }
       .demo-end .demo-line { font-family: Jost, sans-serif; font-weight: 300; letter-spacing: .34em; text-transform: uppercase; font-size: 17px; color: rgba(255,255,255,.78); }
       .demo-end .demo-url { font-family: Jost, sans-serif; font-weight: 300; letter-spacing: .08em; font-size: 25px; color: rgba(255,255,255,.95); margin-top: 26px; }
+      .demo-end.phone { gap: 15px; background: radial-gradient(ellipse at center, rgba(2,3,8,.66), rgba(2,3,8,.24) 75%); }
+      .demo-end.phone .wordmark { font-size: 60px; }
+      .demo-end.phone .demo-line { font-size: 11.5px; letter-spacing: .3em; }
+      .demo-end.phone .demo-url { font-size: 16.5px; letter-spacing: .05em; margin-top: 18px; }
+      .demo-finger { position: fixed; left: 0; top: 0; z-index: 99999; pointer-events: none; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; box-sizing: border-box; background: rgba(255,255,255,.26); border: 1.5px solid rgba(255,255,255,.85); box-shadow: 0 2px 10px rgba(0,0,0,.45); opacity: 0; transition: opacity .16s ease; will-change: transform; }
+      .demo-finger.down { opacity: 1; }
     `;
     document.head.appendChild(style);
-    const c = document.createElement('div');
-    c.className = 'demo-cursor';
-    c.innerHTML = '<svg width="30" height="34" viewBox="0 0 30 34"><path d="M4 3 L4 26 L10.2 20.4 L14.6 30.4 L18.6 28.6 L14.3 18.8 L22.6 18.8 Z" fill="#fff" stroke="rgba(0,0,0,.75)" stroke-width="1.4" stroke-linejoin="round"/></svg>';
-    document.body.appendChild(c);
-    let x = 0, y = 0;
-    window.addEventListener('mousemove', (e) => { x = e.clientX; y = e.clientY; c.style.transform = `translate(${x - 4}px, ${y - 3}px)`; }, true);
-    window.addEventListener('mousedown', () => {
-      c.classList.add('down');
+    const ring = (x, y) => {
       const r = document.createElement('div');
       r.className = 'demo-ring';
       r.style.left = x + 'px'; r.style.top = y + 'px';
       document.body.appendChild(r);
       r.addEventListener('animationend', () => r.remove());
-    }, true);
+    };
+    let x = 0, y = 0;
+    if (phone) {
+      // a phone has no pointer: a soft dot shows each finger while it is on the glass
+      const dots = [0, 1].map(() => { const d = document.createElement('div'); d.className = 'demo-finger'; document.body.appendChild(d); return d; });
+      const put = (d, px, py) => { d.style.transform = `translate(${px}px, ${py}px)`; };
+      window.addEventListener('mousemove', (e) => { if (e.buttons) put(dots[0], e.clientX, e.clientY); }, true);
+      window.addEventListener('mousedown', (e) => { put(dots[0], e.clientX, e.clientY); dots[0].classList.add('down'); ring(e.clientX, e.clientY); }, true);
+      window.addEventListener('mouseup', () => dots[0].classList.remove('down'), true);
+      window.__cursor = () => {};
+      /** a finger drawn by the recorder itself, for gestures the mouse cannot make (a swipe on a list, a pinch) */
+      window.__finger = (i, px, py, on) => { put(dots[i], px, py); if (on && !dots[i].classList.contains('down')) ring(px, py); dots[i].classList.toggle('down', on); };
+      return;
+    }
+    const c = document.createElement('div');
+    c.className = 'demo-cursor';
+    c.innerHTML = '<svg width="30" height="34" viewBox="0 0 30 34"><path d="M4 3 L4 26 L10.2 20.4 L14.6 30.4 L18.6 28.6 L14.3 18.8 L22.6 18.8 Z" fill="#fff" stroke="rgba(0,0,0,.75)" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+    document.body.appendChild(c);
+    window.addEventListener('mousemove', (e) => { x = e.clientX; y = e.clientY; c.style.transform = `translate(${x - 4}px, ${y - 3}px)`; }, true);
+    window.addEventListener('mousedown', () => { c.classList.add('down'); ring(x, y); }, true);
     window.addEventListener('mouseup', () => c.classList.remove('down'), true);
     window.__cursor = (on) => c.classList.toggle('on', on);
   });
@@ -134,7 +159,12 @@ await page.setBypassServiceWorker(true); // always film the build being served, 
 page.on('console', (m) => { if (m.type() === 'error') console.log('[page error]', m.text().slice(0, 300)); });
 page.on('pageerror', (e) => console.log('[page error]', String(e).slice(0, 300)));
 await page.setViewport({ width: W, height: H, deviceScaleFactor: DPR });
-await page.evaluateOnNewDocument(CLOCK);
+if (INSETS[0] || INSETS[1]) {
+  // the page believes it has a notch and a home bar, and keeps its controls clear of them
+  const cdp = await page.createCDPSession();
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: INSETS[0], bottom: INSETS[1] } }).catch((e) => console.log('[insets not applied]', e.message));
+}
+await page.evaluateOnNewDocument(CLOCK, PHONE);
 // default settings, the first-visit hint already seen, and 30 frames a second: the recording moves
 // time in 1/30 s steps, and at that ceiling the adaptive resolution leaves the picture at full size
 await page.evaluateOnNewDocument(() => localStorage.setItem('beyond.settings.v1', JSON.stringify({ state: { hintSeen: true, fps: 30 }, version: 1 })));
@@ -187,11 +217,17 @@ function close() {
   rec = null;
 }
 const cursor = (on) => page.evaluate((v) => window.__cursor(v), on);
+// On a phone nothing follows a finger that is off the glass: the real pointer moves only while pressed
+// (so nothing lights up under it on the way), and jumps to the spot at the moment of the touch.
+let pressed = false;
 async function glide(x, y, seconds) {
   const x0 = mouse.x, y0 = mouse.y;
-  await run(seconds, { each: async (k) => { const e = ease(k); mouse.x = x0 + (x - x0) * e; mouse.y = y0 + (y - y0) * e; await page.mouse.move(mouse.x, mouse.y); } });
+  await run(seconds, { each: async (k) => { const e = ease(k); mouse.x = x0 + (x - x0) * e; mouse.y = y0 + (y - y0) * e; if (!PHONE || pressed) await page.mouse.move(mouse.x, mouse.y); } });
 }
-async function click() { await page.mouse.down(); await run(0.12); await page.mouse.up(); }
+async function press() { if (PHONE) await page.mouse.move(mouse.x, mouse.y); await page.mouse.down(); pressed = true; }
+async function lift() { await page.mouse.up(); pressed = false; if (PHONE) await page.mouse.move(1, 1); } // and away again, so nothing stays lit as if hovered
+async function click() { await press(); await run(0.12); await lift(); }
+const finger = (i, x, y, on) => page.evaluate((a) => window.__finger(...a), [i, x, y, on]);
 async function centre(find, arg) {
   const p = await page.evaluate(find, arg);
   if (!p) throw new Error('nothing on the page for ' + (arg ?? find));
@@ -204,15 +240,21 @@ const byText = (sel, text) => centre(({ sel, text }) => {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
 }, { sel, text });
 /** jump the journey to a moment (in seconds) and wait, unfilmed, until the new place is on screen and the interface has stepped back */
-async function cutTo(t, lead = 7) {
+async function cutTo(t, lead = 7, yaw = 0) {
   await page.evaluate((at) => {
     const xp = window.__xp, d = window.__stores.useApp.getState().duration;
     window.__busy = true;
     void xp.seek(at / (d - 2)).then(() => { window.__busy = false; });
   }, t - lead);
   await until(() => !window.__busy, 'seek');
-  await skip(lead);
+  if (!yaw) return skip(lead);
+  await skip(lead - 3);
+  const was = rec; rec = null;
+  await run(3, { each: () => glance(yaw) });
+  rec = was;
 }
+/** hold the view turned a few degrees to one side of the composed shot (as a drag would, but without easing back) */
+const glance = (yaw) => page.evaluate((v) => { const d = window.__xp.director; d.look.yawT = v; d.lastInput = d.time; }, yaw);
 const want = (name) => !only.length || only.includes(name);
 
 // ---------------------------------------------------------------------------------- the film
@@ -228,7 +270,9 @@ try {
     await sleep(40);
   }
   await page.evaluate(() => { window.__engine.post.final.uniforms.uGrain.value = 0; }); // grain ruins a video encoder
-  await page.mouse.move(mouse.x, mouse.y);
+  // the app draws at twice the layout size at most; when photographing at more, draw every pixel
+  await page.evaluate((r) => { const e = window.__engine; if (e.quality.maxPixelRatio < r) { e.quality.maxPixelRatio = r; e.pixelRatio = r; e.resize(true); } }, DPR);
+  if (!PHONE) await page.mouse.move(mouse.x, mouse.y);
 
   // ---- 1. arriving: the title, Begin, the menu, choosing the journey, and its first minute
   if (want('open')) {
@@ -253,12 +297,21 @@ try {
       return { x: r.left + r.width / 2, y: r.top + r.height / 2, bottom: r.bottom };
     });
     if (j.y + j.h / 2 > list.bottom - 50) {
-      // the list is longer than the window: read down it with the wheel
+      // the list is longer than the window: read down it with the wheel, or a swipe of the thumb
+      const need = j.y + j.h / 2 - (list.bottom - 50);
       await glide(j.x - j.w * 0.2, list.y + 40, 0.9);
       await run(0.25);
-      const need = j.y + j.h / 2 - (list.bottom - 50);
-      let done = 0;
-      await run(1.2, { each: async (k) => { const to = need * ease(k); await page.mouse.wheel({ deltaY: to - done }); done = to; } });
+      if (PHONE) {
+        const fx = W * 0.6, fy = Math.min(H * 0.8, list.y + need / 2 + 60);
+        await run(1.2, { each: async (k) => {
+          const to = need * ease(k);
+          await page.evaluate((v) => { document.querySelector('button.journey').closest('.scroll').scrollTop = v; }, to);
+          await finger(0, fx, fy - to, k < 1);
+        } });
+      } else {
+        let done = 0;
+        await run(1.2, { each: async (k) => { const to = need * ease(k); await page.mouse.wheel({ deltaY: to - done }); done = to; } });
+      }
       await run(0.3);
       j = await byText('button.journey', 'The Long Way Out');
     }
@@ -280,16 +333,19 @@ try {
   }
 
   // ---- 2. it plays like a film: four cuts, time gently compressed
+  // (the last number turns the view on a tall screen, where the Earth and the Sun, composed off
+  // to one side of a wide picture, would otherwise sit on its edge)
   const cuts = [
-    ['moon', AT.moon + 74, 8.6, 3],
-    ['mars', AT.mars + 78, 6.2, 3],
-    ['jupiter', AT.jupiter + 92, 6.2, 3],
+    ['moon', AT.moon + 74, 8.6, 3, YAW[0]],
+    ['mars', AT.mars + 78, 6.2, 3, YAW[1]],
+    ['jupiter', AT.jupiter + 92, 6.2, 3, 0],
   ];
-  for (const [name, t, seconds, speed] of cuts) {
+  for (const [name, t, seconds, speed, turn] of cuts) {
     if (!want(name)) continue;
-    await cutTo(t);
+    const yaw = PHONE ? turn : 0;
+    await cutTo(t, 7, yaw);
     open(name);
-    await run(seconds, { speed });
+    await run(seconds, { speed, each: yaw ? () => glance(yaw) : undefined });
     close();
   }
 
@@ -300,16 +356,19 @@ try {
     await run(6.4, { speed: 3 });
     cue('reach');
     // the pace settles to real time as a hand comes to the mouse
+    // (a drag turns the view by its length against the height of the screen, so on a tall narrow
+    // one the same turn takes most of the width)
+    const look = PHONE ? [[0.86, 0.52], [0.12, 0.45], [0.7, 0.58]] : [[0.55, 0.5], [0.33, 0.42], [0.5, 0.56]];
     mouse.x = W * 0.62; mouse.y = H * 0.66;
-    await page.mouse.move(mouse.x, mouse.y);
+    if (!PHONE) await page.mouse.move(mouse.x, mouse.y);
     await cursor(true);
-    await glide(W * 0.55, H * 0.5, 1.4);
+    await glide(W * look[0][0], H * look[0][1], 1.4);
     // look around while the journey keeps playing
-    await page.mouse.down();
+    await press();
     cue('look');
-    await glide(W * 0.33, H * 0.42, 2.6);
-    await glide(W * 0.5, H * 0.56, 2.2);
-    await page.mouse.up();
+    await glide(W * look[1][0], H * look[1][1], 2.6);
+    await glide(W * look[2][0], H * look[2][1], 2.2);
+    await lift();
     await run(0.5);
     // stay
     const stay = await byText('button.pill', 'Stay here');
@@ -327,12 +386,22 @@ try {
     await run(0.5);
     // now the planet itself turns under the hand
     // (round to the sunlit side and up over the rings)
-    await glide(W * 0.6, H * 0.45, 1.0);
-    await page.mouse.down();
-    await glide(W * 0.385, H * 0.56, 3.6);
-    await page.mouse.up();
+    const turn = PHONE ? [[0.86, 0.47], [0.14, 0.56]] : [[0.6, 0.45], [0.385, 0.56]];
+    await glide(W * turn[0][0], H * turn[0][1], 1.0);
+    await press();
+    await glide(W * turn[1][0], H * turn[1][1], 3.6);
+    await lift();
     await run(0.4);
-    await run(2.4, { each: async (k, i) => { if (i % 5 === 0) await page.mouse.wheel({ deltaY: -30 }); } });
+    // closer with the wheel; on a tall screen further away instead, two fingers pinched together,
+    // until the whole planet fits (the fingers travel the same 140 pixels as the wheel)
+    await run(2.4, { each: async (k, i) => {
+      if (i % 5 === 0) { if (PHONE) await page.evaluate(() => window.__xp.zoom(30)); else await page.mouse.wheel({ deltaY: -30 }); }
+      if (PHONE) {
+        const r = 105 - 70 * k, on = k < 1;
+        await finger(0, W * 0.5 - r * 0.6, H * 0.52 + r * 0.8, on);
+        await finger(1, W * 0.5 + r * 0.6, H * 0.52 - r * 0.8, on);
+      }
+    } });
     await cursor(false);
     await run(2.2);
     close();
@@ -342,11 +411,13 @@ try {
   if (want('enceladus')) {
     await page.evaluate(() => { window.__busy = true; void window.__xp.enterEnv('enceladus', 'wander', 0).then(() => { window.__busy = false; }); });
     await until(() => !window.__busy, 'enceladus');
+    // on a tall screen, begin already turned toward Saturn, which would otherwise be half out of the picture
+    if (PHONE) await page.evaluate((dx) => window.__xp.drag(dx, 0, false), -70 * (H / 720));
     await skip(6);
     open('enceladus');
     await run(1.0);
     await page.keyboard.down('w');
-    await run(4.2, { each: async (k) => { await page.evaluate((dx) => window.__xp.drag(dx, 0, false), -1.6 * Math.sin(k * Math.PI)); } });
+    await run(4.2, { each: async (k) => { await page.evaluate((dx) => window.__xp.drag(dx, 0, false), -1.6 * (H / 720) * Math.sin(k * Math.PI)); } });
     await page.keyboard.up('w');
     await run(0.8);
     cue('breathe');
@@ -354,7 +425,7 @@ try {
     await run(4.2);
     // lift the eyes from the ice to the sky, so the last scene can open out of the dark
     cue('rise');
-    await run(5.2, { each: async (k) => { await page.evaluate((dy) => window.__xp.drag(0, dy, false), LIFT * Math.sin(k * Math.PI)); } });
+    await run(5.2, { each: async (k) => { await page.evaluate((dy) => window.__xp.drag(0, dy, false), LIFT * (H / 720) * Math.sin(k * Math.PI)); } });
     await run(1.6);
     close();
   }
@@ -370,7 +441,7 @@ try {
     cue('card');
     await page.evaluate(() => {
       const d = document.createElement('div');
-      d.className = 'demo-end';
+      d.className = innerHeight > innerWidth ? 'demo-end phone' : 'demo-end';
       d.innerHTML = '<p class="demo-line">A space meditation</p><h1 class="wordmark">Beyond</h1><p class="demo-url">stress-free-islands.github.io/beyond</p><p class="demo-line">Free &middot; runs in your browser</p>';
       document.body.appendChild(d);
       window.__end = d;

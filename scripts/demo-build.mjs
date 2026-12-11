@@ -1,6 +1,7 @@
 // Cuts the demo film together: the frames from scripts/demo.mjs, a narration (one wav per
 // sentence) and the music from scripts/demo-music.mjs.
-//   node scripts/demo-build.mjs <capture-dir> <voice-dir> <music-file> <out.mp4> [--plan] [--crf=17] [--video=built.mp4]
+//   node scripts/demo-build.mjs <capture-dir> <voice-dir> <music-file> <out.mp4> [--plan] [--size=1920x1080] [--crf=17] [--video=built.mp4]
+// --size is the picture's size: 1920x1080 for the wide film, 1170x2532 for the one recorded for a phone.
 // --plan only prints the timeline (scene starts, when each sentence is spoken, and the music plan
 // to hand to demo-music.mjs) without building anything.
 // --video reuses the picture of a film already built (for trying another voice).
@@ -16,6 +17,7 @@ const opt = (k, d) => (args.find((a) => a.startsWith(`--${k}=`)) ?? `--${k}=${d}
 if (!capture) { console.error('usage: node scripts/demo-build.mjs <capture-dir> <voice-dir> <music-file> <out.mp4> [--plan] [--crf=17]'); process.exit(1); }
 
 const FPS = 30, RATE = 48000;
+const SIZE = opt('size', '1920x1080').replace('x', ':');
 const CROSS = 0.8; // seconds two scenes overlap,
 const SLOW = { end: 2.6 }; // and the cuts that take their time: sky to sky, into the last scene
 const cross = (name) => SLOW[name] ?? CROSS;
@@ -52,9 +54,10 @@ const SCRIPT = [
   ['l7d', 'Stay, as long as you like.', () => cue('saturn', 'stay') - 0.7],
   ['l8a', 'Wander wherever you wish.', () => cue('saturn', 'wander') + 1.2],
   ['l8b', 'Or simply be still, and breathe.', () => cue('enceladus', 'breathe') + 0.3],
-  ['l9a', 'There is no hurry out here.', () => at.end + 2.2],
-  // timed so that its second half arrives with the name on the end card
-  ['l9b', 'Take the long way out, and bring the quiet home.', () => cue('end', 'card') - 1.3],
+  // said as the eyes lift from the ice to the sky
+  ['l9a', 'There is no hurry.', () => cue('enceladus', 'rise') + 1.8],
+  // one unbroken sentence (spoken alone, its first four words come out clipped); the name on the end card arrives in the middle of it
+  ['l9b', 'Take the long way out, find peace in the vastness, and let your worries drift away.', () => at.end + 2.0],
 ];
 const GAP = 0.35; // the least silence between two sentences
 
@@ -167,12 +170,12 @@ const stamp = (t) => { const ms = Math.round(t * 1000); const p = (n, w = 2) => 
 writeFileSync(work + '.srt', said.map((s, i) => `${i + 1}\n${stamp(s.start)} --> ${stamp(Math.min(s.end + 0.4, said[i + 1]?.start ?? total))}\n${s.text}\n`).join('\n'));
 
 // ---------------------------------------------------------------------------------- picture
-// 2560x1440 stills scaled to 1080p (which also smooths every edge), one scene dissolving into the next
+// the stills scaled to the film's size (2560x1440 to 1080p, which also smooths every edge), one scene dissolving into the next
 const inputs = [], graph = [];
 
 for (const [i, name] of ORDER.entries()) {
   inputs.push('-framerate', String(FPS), '-start_number', '0', '-i', join(capture, name, 'f%05d.jpg'));
-  graph.push(`[${i}:v]scale=1920:1080:flags=lanczos:in_color_matrix=bt601:out_color_matrix=bt709:in_range=full:out_range=tv,format=yuv420p,setsar=1,fps=${FPS}[s${i}]`);
+  graph.push(`[${i}:v]scale=${SIZE}:flags=lanczos:in_color_matrix=bt601:out_color_matrix=bt709:in_range=full:out_range=tv,format=yuv420p,setsar=1,fps=${FPS}[s${i}]`);
 }
 let last = 's0';
 for (let i = 1; i < ORDER.length; i++) {
