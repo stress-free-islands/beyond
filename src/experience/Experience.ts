@@ -53,6 +53,7 @@ export class Experience {
 
   private motion: Motion = 'full';
   private sceneEnv: EnvId = 'earth';
+  private music = useSettings.getState().music;
   private ids = 0;
   private titleUntil = 0;
   private lineText = '';
@@ -75,6 +76,7 @@ export class Experience {
   dispose() {
     this.unsub();
     clearInterval(this.sleepTimer);
+    this.audio.dispose();
     this.engine.dispose();
   }
 
@@ -611,14 +613,17 @@ export class Experience {
     }
     this.audio.setVolume(s.volume);
     this.audio.setMuted(s.muted);
-    this.setScene(this.sceneEnv);
+    // music picked by hand changes at once; music that follows the journey changes slowly
+    const picked = s.music !== this.music;
+    this.music = s.music;
+    this.setScene(this.sceneEnv, picked ? 2.5 : undefined);
   }
 
-  private setScene(env: EnvId) {
+  private setScene(env: EnvId, seconds?: number) {
     this.sceneEnv = env;
     const pick = useSettings.getState().music;
     const id = pick === 'auto' ? env : pick;
-    this.audio.setScene(id);
+    this.audio.setScene(id, seconds);
     if (useApp.getState().scene !== id) useApp.setState({ scene: id });
   }
 

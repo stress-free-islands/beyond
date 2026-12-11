@@ -13,6 +13,10 @@ Third-party material distributed with this project keeps its own terms:
   International (CC BY 4.0). They were resized and re-encoded for this project.
 - The Moon's normal map is derived from lunar elevation data in NASA's Scientific Visualization
   Studio CGI Moon Kit, https://svs.gsfc.nasa.gov/4720.
+- The handpan notes in public/audio/hang.mp3 are recordings of a Hang tuned in D minor made by the
+  FreePats project, https://freepats.zenvoid.org/ChromaticPercussion/hang.html, and dedicated to the
+  public domain (CC0 1.0). They were trimmed, levelled, slightly retuned and re-encoded for this
+  project.
 - The typefaces Cormorant Garamond and Jost are bundled through Fontsource under the SIL Open Font
   License 1.1.
 - The tone-mapping function in src/engine/post.ts is the ACES filmic fit by Stephen Hill, MIT

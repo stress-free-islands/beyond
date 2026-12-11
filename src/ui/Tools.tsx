@@ -82,8 +82,9 @@ function MusicSheet() {
             <span className="track-hint">the music changes as you travel</span>
           </button>
         </li>
-        {SCAPE_LIST.map((t) => (
+        {SCAPE_LIST.map((t, i) => (
           <li key={t.id}>
+            {t.pan && !SCAPE_LIST[i - 1]?.pan && <span className="track-group">Handpan</span>}
             <button className={`track ${s.music === t.id ? 'on' : ''}`} onClick={() => s.set({ music: t.id })}>
               <span className="track-name">
                 {t.name}
@@ -194,7 +195,7 @@ function SettingsSheet() {
       />
       <p className="sheet-note">{s.fps === 30 ? 'Half the work for the device: steadier and sharper on a TV or an older phone.' : 'Try 30 if the picture stutters or looks soft.'}</p>
       <p className="sheet-foot">Space pause · ← → viewpoints · W A S D drift · M mute · B breathe · F full screen</p>
-      <p className="sheet-foot">Planet textures: Solar System Scope (CC BY 4.0). Lunar elevation: NASA SVS. Music is generated live in your browser.</p>
+      <p className="sheet-foot">Planet textures: Solar System Scope (CC BY 4.0). Lunar elevation: NASA SVS. Music is generated live in your browser; the handpan is a real Hang recorded by FreePats (public domain).</p>
     </Sheet>
   );
 }

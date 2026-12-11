@@ -17,7 +17,7 @@ export default defineConfig({
       manifest: false,
       workbox: {
         globPatterns: ['**/*.{js,css,html,png,svg,webmanifest,woff,woff2}'],
-        globIgnores: ['textures/**'],
+        globIgnores: ['textures/**', 'audio/**'],
         navigateFallback: 'index.html',
         runtimeCaching: [
           {
@@ -28,6 +28,12 @@ export default defineConfig({
               expiration: { maxEntries: 60 },
               cacheableResponse: { statuses: [0, 200] },
             },
+          },
+          {
+            // the recorded handpan: kept the first time a handpan piece is chosen
+            urlPattern: ({ url }) => url.pathname.includes('/audio/'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'beyond-audio', cacheableResponse: { statuses: [0, 200] } },
           },
         ],
       },

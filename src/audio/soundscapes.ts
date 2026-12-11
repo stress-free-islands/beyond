@@ -1,13 +1,18 @@
 import type { EnvId } from '../content/types';
 
 /**
- * Eight generative soundscapes, one per place. Nothing is sampled and nothing loops:
- * each is a small set of rules (harmony, voices, pacing) that the engine plays indefinitely.
+ * Eight generative soundscapes, one per place, and four pieces for handpan that belong to no
+ * place. Nothing loops: each is a small set of rules (harmony, voices, pacing) that the engine
+ * plays indefinitely. The places are synthesised entirely; the handpan pieces are played on the
+ * recorded notes of a real instrument (see hang.ts), over synthesised pads.
  * Notes are MIDI numbers.
  */
 
+export type HandpanId = 'orbit' | 'weightless' | 'deepfield' | 'stillpoint';
+export type ScapeId = EnvId | HandpanId;
+
 export type PadKind = 'strings' | 'warm' | 'deep' | 'air' | 'glass';
-export type LeadKind = 'piano' | 'bell' | 'glow';
+export type LeadKind = 'piano' | 'bell' | 'glow' | 'bowl';
 export type TextureKind = 'air' | 'wind' | 'ocean' | 'rumble' | 'shimmer';
 
 export interface PadLayer {
@@ -26,13 +31,34 @@ export interface PadLayer {
 
 export interface Chord {
   pad: number[];
-  /** notes the melody may use over this chord */
+  /** notes the melody may use over this chord (for a handpan: the chord's own notes first) */
   pool: number[];
   bass?: number;
 }
 
+/**
+ * How a handpan piece is played. Unlike the wandering melodies of the places it keeps a pulse:
+ * bars of a few steps, some felt more strongly than others, in four-bar phrases that state a
+ * figure, repeat it changed, answer it and come to rest.
+ */
+export interface HandpanDef {
+  /** level of a full strike */
+  gain: number;
+  /** seconds per step, and steps in a bar */
+  step: number;
+  steps: number;
+  /** how strongly each step of the bar is felt, 0..1: the skeleton of the rhythm */
+  accents: number[];
+  /** bars each chord lasts */
+  bars: number;
+  /** how much of the bar is played, at its sparsest and at its most flowing; the playing breathes between the two over minutes */
+  density: [number, number];
+  /** chance that a phrase is followed by a bar left almost empty */
+  rest: number;
+}
+
 export interface ScapeDef {
-  id: EnvId;
+  id: ScapeId;
   name: string;
   hint: string;
   /** reverb send, 0..1 */
@@ -52,12 +78,18 @@ export interface ScapeDef {
     rest: [number, number];
     /** chance of a soft low note under the start of a phrase */
     bass?: number;
+    /** transpose the melody (semitones) */
+    shift?: number;
   };
   drone?: { notes: number[]; gain: number; partials?: number };
   texture?: { kind: TextureKind; gain: number };
+  /** a handpan piece: played in time, on the recorded instrument, in place of a lead */
+  pan?: HandpanDef;
+  /** cents the synthesised voices are raised, to meet a recorded instrument's tuning */
+  tune?: number;
 }
 
-export const SCAPES: Record<EnvId, ScapeDef> = {
+export const SCAPES: Record<ScapeId, ScapeDef> = {
   earth: {
     id: 'earth', name: 'Earth Orbit', hint: 'warm piano, soft strings', reverb: 0.5, level: 1,
     chordSeconds: [22, 30],
@@ -172,6 +204,76 @@ export const SCAPES: Record<EnvId, ScapeDef> = {
     pads: [{ kind: 'air', gain: 0.5, cutoff: 0, attack: 14, release: 18 }, { kind: 'glass', gain: 0.014, cutoff: 800, attack: 14, release: 18, low: 2 }],
     drone: { notes: [36, 43, 48], gain: 0.075, partials: 5 },
     texture: { kind: 'air', gain: 0.02 },
+  },
+
+  // ---- handpan. The instrument has nine notes: A3 (its deep centre note), D4 E4 F4 G4 A4 Bb4 C5 D5.
+  orbit: {
+    id: 'orbit', name: 'Slow Orbit', hint: 'handpan in D minor, a slow turning pulse', reverb: 0.5, level: 1, tune: 5,
+    chordSeconds: [12, 13],
+    chords: [
+      { pad: [38, 45, 53, 57, 64], pool: [62, 65, 69, 74, 64, 72], bass: 62 }, // D minor
+      { pad: [34, 41, 53, 58, 62], pool: [65, 70, 74, 62, 69, 72], bass: 65 }, // B flat
+      { pad: [41, 48, 53, 57, 60], pool: [65, 69, 72, 67, 74, 64], bass: 65 }, // F
+      { pad: [36, 43, 52, 55, 60], pool: [64, 67, 72, 62, 69, 74], bass: 64 }, // C
+    ],
+    pads: [
+      { kind: 'warm', gain: 0.022, cutoff: 620, attack: 5, release: 8, low: 3 },
+      { kind: 'air', gain: 0.24, cutoff: 0, attack: 6, release: 9, shift: 12, high: 2 },
+    ],
+    pan: { gain: 0.47, step: 0.4, steps: 8, accents: [1, 0.2, 0.5, 0.85, 0.25, 0.5, 0.8, 0.35], bars: 4, density: [0.36, 0.72], rest: 0.3 },
+    texture: { kind: 'air', gain: 0.014 },
+  },
+  weightless: {
+    id: 'weightless', name: 'Weightless', hint: 'handpan in F, rocking gently in six', reverb: 0.55, level: 1, tune: 5,
+    chordSeconds: [8, 9],
+    chords: [
+      { pad: [41, 48, 53, 57, 60], pool: [65, 69, 72, 67, 74, 62], bass: 65 }, // F
+      { pad: [38, 45, 53, 57, 60], pool: [62, 65, 69, 72, 64, 74], bass: 62 }, // D minor 7
+      { pad: [34, 46, 50, 57, 60], pool: [65, 70, 74, 69, 72, 62], bass: 62 }, // B flat major 7
+      { pad: [33, 43, 52, 55, 60], pool: [64, 67, 72, 69, 62, 74], bass: 57 }, // C over A
+    ],
+    pads: [
+      { kind: 'warm', gain: 0.022, cutoff: 700, attack: 4, release: 7, low: 3 },
+      { kind: 'glass', gain: 0.012, cutoff: 1200, attack: 5, release: 8, shift: 12, high: 3 },
+    ],
+    pan: { gain: 0.44, step: 0.36, steps: 6, accents: [1, 0.3, 0.55, 0.8, 0.3, 0.5], bars: 4, density: [0.42, 0.8], rest: 0.25 },
+    texture: { kind: 'shimmer', gain: 0.01 },
+  },
+  deepfield: {
+    id: 'deepfield', name: 'Deep Field', hint: 'a few slow handpan notes over the dark', reverb: 0.8, level: 1, tune: 5,
+    chordSeconds: [19, 20],
+    chords: [
+      { pad: [33, 45, 52, 57, 62], pool: [57, 64, 69, 62, 67, 72], bass: 57 }, // A, open
+      { pad: [38, 45, 52, 57, 65], pool: [62, 65, 69, 64, 74, 72], bass: 57 }, // D minor over A
+      { pad: [33, 45, 53, 60, 65], pool: [65, 69, 72, 67, 64, 74], bass: 57 }, // F over A
+      { pad: [31, 43, 50, 58, 62], pool: [62, 67, 70, 74, 64, 69], bass: 62 }, // G minor
+    ],
+    pads: [
+      { kind: 'air', gain: 0.2, cutoff: 0, attack: 9, release: 12 },
+      { kind: 'deep', gain: 0.02, cutoff: 300, attack: 9, release: 12, low: 2 },
+    ],
+    pan: { gain: 0.5, step: 0.62, steps: 8, accents: [1, 0, 0.35, 0, 0.6, 0, 0.3, 0.1], bars: 4, density: [0.3, 0.72], rest: 0.5 },
+    drone: { notes: [33, 45], gain: 0.032, partials: 3 },
+    texture: { kind: 'air', gain: 0.01 },
+  },
+  // a sound bath: singing bowls an octave below the handpan, each left to ring out, and the
+  // handpan itself only now and then (a bar here is nearly nine seconds, and most hold one note)
+  stillpoint: {
+    id: 'stillpoint', name: 'Still Point', hint: 'a sound bath: singing bowls, a rare handpan note', reverb: 0.85, level: 1, tune: 5,
+    chordSeconds: [35, 36],
+    chords: [
+      { pad: [38, 50, 57, 64, 69], pool: [62, 69, 74, 64, 72, 65], bass: 62 }, // D, open, with its ninth
+      { pad: [38, 50, 57, 65, 69], pool: [62, 65, 69, 74, 64, 72], bass: 57 }, // D minor
+      { pad: [34, 50, 58, 65, 69], pool: [62, 65, 70, 69, 74, 72], bass: 62 }, // B flat over D
+      { pad: [33, 45, 57, 64, 67], pool: [57, 64, 69, 67, 62, 72], bass: 57 }, // A, suspended
+    ],
+    pads: [
+      { kind: 'glass', gain: 0.013, cutoff: 900, attack: 12, release: 16 },
+      { kind: 'warm', gain: 0.012, cutoff: 420, attack: 12, release: 16, low: 2 },
+    ],
+    lead: { kind: 'bowl', gain: 0.06, phrase: [1, 2], gap: [6, 10], rest: [11, 20], shift: -12 },
+    pan: { gain: 0.42, step: 1.1, steps: 8, accents: [1, 0, 0, 0.1, 0.55, 0, 0.15, 0.3], bars: 4, density: [0.2, 0.62], rest: 0.5 },
+    drone: { notes: [38, 45], gain: 0.03, partials: 2 },
   },
 };
 

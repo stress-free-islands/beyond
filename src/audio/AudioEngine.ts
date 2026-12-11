@@ -1,5 +1,5 @@
-import type { EnvId } from '../content/types';
-import { SCAPES, type Chord, type LeadKind, type PadLayer, type ScapeDef, type TextureKind } from './soundscapes';
+import { HANG, HANG_FILE, HANG_LEAD } from './hang';
+import { SCAPES, type Chord, type HandpanDef, type LeadKind, type PadLayer, type ScapeDef, type ScapeId, type TextureKind } from './soundscapes';
 
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
@@ -11,7 +11,20 @@ interface Shared {
   dry: GainNode;
   send: GainNode;
   noise: AudioBuffer;
+  /** the recorded handpan, once it has been fetched: every strike in one buffer (see hang.ts) */
+  hang?: { buffer: AudioBuffer; shift: number };
 }
+
+/** One touch in a bar of handpan: which step, which note of the chord (-1: its bass note), how hard. */
+interface Hit {
+  step: number;
+  deg: number;
+  vel: number;
+  /** falls on a strong step, where the chord's own notes are wanted */
+  strong: boolean;
+}
+/** the handpan's notes from the lowest up; they sit alternately left and right around the instrument */
+const HANG_NOTES = Object.keys(HANG).map(Number).sort((a, b) => a - b);
 
 /** One playing soundscape. It schedules its own notes a little ahead of the audio clock. */
 class Scape {
@@ -25,6 +38,16 @@ class Scape {
   private notesLeft = 0;
   private lastPool = -1;
   private live = new Set<AudioScheduledSourceNode>();
+  private tune: number;
+  // handpan
+  private barAt = 0;
+  private bar = 0;
+  private phraseBar = 0;
+  private restBars = 1;
+  private motifA: Hit[] = [];
+  private lastTake = new Map<number, number>();
+  private born: number;
+  private breath = rand(110, 170);
   stopped = false;
 
   constructor(private s: Shared, readonly def: ScapeDef, fadeIn: number) {
@@ -37,6 +60,11 @@ class Scape {
     this.wet.gain.value = def.reverb;
     this.out.connect(s.dry);
     this.out.connect(this.wet).connect(s.send);
+    this.tune = Math.pow(2, (def.tune ?? 0) / 1200);
+    this.born = now;
+    this.barAt = now + 0.2;
+    // chosen by hand (a quick fade): play at once. Arrived at while travelling: let the pads settle for a bar first.
+    this.restBars = fadeIn < 4 ? 0 : 1;
     this.nextChord = now + 0.15;
     this.nextNote = now + rand(3, 6);
     if (def.drone) this.startDrone(def.drone, now);
@@ -82,17 +110,29 @@ class Scape {
     if (this.nextChord < now - 1) this.nextChord = now + 0.1;
     if (this.nextNote < now - 1) this.nextNote = now + rand(1, 4);
 
-    while (this.nextChord < horizon) {
-      const n = this.def.chords.length;
-      this.prevChord = this.chordIndex;
-      // mostly step forward through the progression, sometimes linger or skip, so it never becomes a loop
-      const r = Math.random();
-      const step = this.chordIndex < 0 ? 1 : r < 0.72 ? 1 : r < 0.86 ? 2 : n - 1;
-      this.chordIndex = (Math.max(this.chordIndex, -1) + step + n) % n;
-      const len = rand(this.def.chordSeconds[0], this.def.chordSeconds[1]);
-      this.chordFrom = this.nextChord;
-      this.playChord(this.def.chords[this.chordIndex], this.nextChord, len);
-      this.nextChord += len;
+    const pan = this.def.pan;
+    if (pan) {
+      // a handpan piece keeps time: the chords change on the bar, and the pads change with them
+      if (this.barAt < now - 1) this.barAt = now + 0.1;
+      const barLen = pan.step * pan.steps;
+      while (this.barAt < horizon) {
+        if (this.bar % pan.bars === 0) {
+          this.stepChord();
+          this.chordFrom = this.barAt;
+          this.playChord(this.def.chords[this.chordIndex], this.barAt, barLen * pan.bars);
+        }
+        this.playBar(pan, this.def.chords[this.chordIndex], this.barAt);
+        this.bar++;
+        this.barAt += barLen;
+      }
+    } else {
+      while (this.nextChord < horizon) {
+        this.stepChord();
+        const len = rand(this.def.chordSeconds[0], this.def.chordSeconds[1]);
+        this.chordFrom = this.nextChord;
+        this.playChord(this.def.chords[this.chordIndex], this.nextChord, len);
+        this.nextChord += len;
+      }
     }
 
     const lead = this.def.lead;
@@ -101,7 +141,7 @@ class Scape {
         if (this.notesLeft <= 0) this.notesLeft = randInt(lead.phrase[0], lead.phrase[1]);
         const chord = this.def.chords[this.nextNote >= this.chordFrom || this.prevChord < 0 ? this.chordIndex : this.prevChord];
         const first = this.lastPool < 0;
-        this.playLead(lead.kind, chord, this.nextNote, lead.gain);
+        this.playLead(lead.kind, chord, this.nextNote, lead.gain, lead.shift ?? 0);
         if (first && lead.bass && chord.bass !== undefined && Math.random() < lead.bass) {
           this.note(lead.kind, chord.bass + 12, this.nextNote + rand(0, 0.05), lead.gain * 0.75, rand(-0.2, 0.2));
         }
@@ -113,6 +153,129 @@ class Scape {
         }
       }
     }
+  }
+
+  private stepChord() {
+    const n = this.def.chords.length;
+    this.prevChord = this.chordIndex;
+    // mostly step forward through the progression, sometimes linger or skip, so it never becomes a loop
+    const r = Math.random();
+    const step = this.chordIndex < 0 ? 1 : r < 0.72 ? 1 : r < 0.86 ? 2 : n - 1;
+    this.chordIndex = (Math.max(this.chordIndex, -1) + step + n) % n;
+  }
+
+  // ------------------------------------------------------------------ handpan
+
+  /** A new figure for one bar: the bass on the first step, then a line that climbs and falls by step. */
+  private figure(p: HandpanDef, density: number, notes: number, high: boolean): Hit[] {
+    const hits: Hit[] = [{ step: 0, deg: -1, vel: 0.9, strong: true }];
+    // now and then a high note rings together with the bass
+    if (Math.random() < 0.35 * density) hits.push({ step: 0, deg: randInt(notes - 3, notes - 1), vel: 0.55, strong: true });
+    let deg = high ? randInt(notes - 3, notes - 1) : randInt(1, notes - 3);
+    let dir = high ? -1 : Math.random() < 0.6 ? 1 : -1;
+    for (let s = 1; s < p.steps; s++) {
+      const a = p.accents[s];
+      // the strong steps are the skeleton; the weak ones fill in as the playing becomes fuller
+      const on = a >= 1 - density ? Math.random() < 0.92 : Math.random() < a * density * 0.45;
+      if (!on) continue;
+      if (Math.random() > 0.68) dir = -dir;
+      deg += dir * (Math.random() < 0.78 ? 1 : 2);
+      if (deg < 0) { deg = 1; dir = 1; }
+      if (deg > notes - 1) { deg = notes - 2; dir = -1; }
+      hits.push({ step: s, deg, vel: 0.34 + 0.5 * a, strong: a >= 0.75 });
+    }
+    return hits;
+  }
+
+  /** The same figure, remembered imperfectly: a note moved to its neighbour, a weak one left out. */
+  private vary(figure: Hit[], amount: number, notes: number): Hit[] {
+    const out: Hit[] = [];
+    for (const h of figure) {
+      if (h.deg < 0) { out.push(h); continue; }
+      if (!h.strong && Math.random() < amount * 0.5) continue;
+      const moved = Math.random() < amount ? Math.min(notes - 1, Math.max(0, h.deg + (Math.random() < 0.5 ? -1 : 1))) : h.deg;
+      out.push({ ...h, deg: moved });
+    }
+    return out;
+  }
+
+  private playBar(p: HandpanDef, chord: Chord, t: number) {
+    const notes = [...chord.pool].sort((a, b) => a - b);
+    const core = chord.pool.slice(0, 3);
+    const bass = chord.bass ?? notes[0];
+    if (this.restBars > 0) {
+      // a bar of air: at most the centre note, quietly
+      this.restBars--;
+      if (this.bar > 1 && Math.random() < 0.55) this.strike(Math.random() < 0.6 ? HANG_NOTES[0] : bass, t + rand(0, 0.03), 0.38, p.gain);
+      return;
+    }
+    // the playing breathes between sparse and flowing over a couple of minutes
+    const swell = 0.5 - 0.5 * Math.cos(((t - this.born) / this.breath) * Math.PI * 2);
+    const density = p.density[0] + (p.density[1] - p.density[0]) * swell;
+    let figure: Hit[];
+    let loud = 1;
+    switch (this.phraseBar) {
+      case 0:
+        // a phrase opens with a figure; often it is the one from before, coming back
+        if (!this.motifA.length || Math.random() < 0.5) this.motifA = this.figure(p, density, notes.length, false);
+        figure = this.motifA;
+        loud = 0.88;
+        break;
+      case 1:
+        figure = this.vary(this.motifA, 0.22, notes.length);
+        break;
+      case 2:
+        // the answer: a new figure, starting from the top
+        figure = this.figure(p, Math.min(1, density + 0.08), notes.length, true);
+        loud = 1.06;
+        break;
+      default:
+        // and home: the opening figure, thinned out, leaving the end of the bar to ring
+        figure = this.vary(this.motifA, 0.3, notes.length).filter((h) => h.step <= p.steps * 0.55);
+        loud = 0.82;
+    }
+    for (const h of figure) {
+      let midi = h.deg < 0 ? bass : notes[Math.min(notes.length - 1, h.deg)];
+      if (h.deg < 0 && this.bar % p.bars !== 0 && Math.random() < 0.4) midi = HANG_NOTES[0]; // the deep centre note answers the bass
+      if (h.deg >= 0 && h.strong && !core.includes(midi)) {
+        // strong steps want the chord's own notes: take the nearest one
+        midi = core.reduce((best, c) => (Math.abs(c - midi) < Math.abs(best - midi) ? c : best), core[0]);
+      }
+      const when = t + h.step * p.step + (h.step ? rand(-0.008, 0.014) : rand(0, 0.006));
+      const vel = Math.min(1, h.vel * loud * rand(0.86, 1.08));
+      // a grace note: a neighbour touched just before, as a player's other hand does
+      if (h.deg >= 0 && h.strong && Math.random() < 0.07) {
+        const i = notes.indexOf(midi), near = notes[Math.max(0, i - 1)];
+        if (near !== midi) this.strike(near, when - rand(0.06, 0.09), vel * 0.5, p.gain);
+      }
+      this.strike(midi, when, vel, p.gain);
+    }
+    this.phraseBar = (this.phraseBar + 1) % 4;
+    if (this.phraseBar === 0 && Math.random() < p.rest) this.restBars = Math.random() < 0.25 ? 2 : 1;
+  }
+
+  /** One recorded strike of the handpan: softer touches use the softer recordings, and are darker. */
+  private strike(midi: number, t: number, vel: number, gain: number) {
+    const { ctx, hang } = this.s;
+    const takes = HANG[midi];
+    if (!hang || !takes || t < ctx.currentTime) return;
+    let k = Math.min(takes.length - 1, Math.max(0, Math.round(vel * (takes.length - 1) + rand(-0.6, 0.6))));
+    if (k === this.lastTake.get(midi)) k = (k + (vel > 0.5 ? takes.length - 1 : 1)) % takes.length; // never the same recording twice running
+    this.lastTake.set(midi, k);
+    const [at, len] = takes[k];
+    const src = this.track(ctx.createBufferSource());
+    src.buffer = hang.buffer;
+    const g = ctx.createGain();
+    g.gain.value = gain * (0.3 + 0.7 * vel);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 2200 + 9000 * vel;
+    lp.Q.value = 0.3;
+    const pan = ctx.createStereoPanner();
+    const i = HANG_NOTES.indexOf(midi);
+    pan.pan.value = i <= 0 ? 0 : (i % 2 ? -1 : 1) * (0.16 + 0.045 * i);
+    src.connect(lp).connect(g).connect(pan).connect(this.out);
+    src.start(t, Math.max(0, at + hang.shift), len);
   }
 
   // ------------------------------------------------------------------ pads
@@ -128,7 +291,7 @@ class Scape {
 
   private padNote(layer: PadLayer, midi: number, t: number, len: number, count: number) {
     const { ctx, noise } = this.s;
-    const f = mtof(midi);
+    const f = mtof(midi) * this.tune;
     const end = t + len;
     const tail = end + layer.release * 1.6;
     const amp = ctx.createGain();
@@ -213,7 +376,7 @@ class Scape {
 
   // ------------------------------------------------------------------ melody
 
-  private playLead(kind: LeadKind, chord: Chord, t: number, gain: number) {
+  private playLead(kind: LeadKind, chord: Chord, t: number, gain: number, shift: number) {
     const pool = chord.pool;
     // a wandering line: small steps from the previous note, the occasional leap
     let i: number;
@@ -226,12 +389,12 @@ class Scape {
       i = Math.min(pool.length - 1, Math.max(0, i));
     }
     this.lastPool = i;
-    this.note(kind, pool[i], t, gain * rand(0.55, 1), rand(-0.45, 0.45));
+    this.note(kind, pool[i] + shift, t, gain * rand(0.55, 1), rand(-0.45, 0.45));
   }
 
   private note(kind: LeadKind, midi: number, t: number, gain: number, panTo: number) {
     const { ctx } = this.s;
-    const f = mtof(midi);
+    const f = mtof(midi) * this.tune;
     const pan = ctx.createStereoPanner();
     pan.pan.value = panTo;
     pan.connect(this.out);
@@ -266,6 +429,17 @@ class Scape {
       const amps = [1, 0.4, 0.22, 0.1, 0.05];
       const decays = [3.6, 2.4, 1.5, 0.9, 0.6];
       for (let n = 0; n < 5; n++) partial(f * ratios[n], gain * amps[n], 0.006, decays[n] * Math.pow(1200 / f, 0.3), pan);
+    } else if (kind === 'bowl') {
+      // a singing bowl under a soft mallet: a few partials that are not harmonics of one another,
+      // each of them two tones a fraction of a hertz apart, so that it beats slowly as it rings
+      const ratios = [1, 2.71, 5.15, 8.2];
+      const amps = [1, 0.4, 0.15, 0.045];
+      const decays = [7.5, 4.2, 2.2, 1.1];
+      const long = Math.pow(220 / f, 0.25);
+      for (let n = 0; n < 4; n++) {
+        const beat = rand(0.25, 0.8) * Math.sqrt(n + 1);
+        for (const side of [-0.5, 0.5]) partial(f * ratios[n] + beat * side, gain * amps[n] * 0.5, n ? 0.012 : 0.035, decays[n] * long, pan);
+      }
     } else {
       // a soft tone that swells and fades without an attack
       const o = this.track(ctx.createOscillator());
@@ -302,7 +476,7 @@ class Scape {
     const { ctx } = this.s;
     const partials = d.partials ?? 1;
     d.notes.forEach((midi, k) => {
-      const f = mtof(midi);
+      const f = mtof(midi) * this.tune;
       for (let n = 1; n <= partials; n++) {
         const level = (d.gain / (k + 1)) / Math.pow(n, 1.5);
         const pan = ctx.createStereoPanner();
@@ -366,21 +540,24 @@ class Scape {
 }
 
 /**
- * The music. Built entirely from oscillators and filtered noise in the browser:
- * no files to download or license, no loop points, and it can play for hours without repeating.
+ * The music. The eight places are built entirely from oscillators and filtered noise in the
+ * browser: no files to download or license, no loop points, and they can play for hours without
+ * repeating. The handpan pieces are composed the same way, note by note, but each note is a
+ * recording of a real instrument, fetched (one small file) the first time one of them is chosen.
  */
 export class AudioEngine {
   private shared: Shared | null = null;
   private master: GainNode | null = null;
   private scapes: Scape[] = [];
   private timer = 0;
-  private want: EnvId | null = null;
+  private want: ScapeId | null = null;
+  private hangAsked = false;
   private volume = 0.7;
   private muted = false;
   private duck = 1;
   private held = false;
   private carrier: HTMLAudioElement | null = null;
-  current: EnvId | null = null;
+  current: ScapeId | null = null;
 
   get running() {
     return this.shared !== null;
@@ -477,14 +654,38 @@ export class AudioEngine {
   }
 
   /** Cross-fade to another soundscape. */
-  setScene(id: EnvId, seconds = 8) {
+  setScene(id: ScapeId, seconds = 8) {
     this.want = id;
     if (!this.shared || this.current === id) return;
     this.current = id;
+    if (SCAPES[id].pan) this.loadHang();
     for (const s of this.scapes) s.fadeOut(seconds * 1.15);
     const scape = new Scape(this.shared, SCAPES[id], seconds);
     this.scapes.push(scape);
     scape.tick();
+  }
+
+  /** Fetch the recorded handpan. Until it arrives a handpan piece plays its pads alone. */
+  private loadHang() {
+    const s = this.shared;
+    if (!s || s.hang || this.hangAsked) return;
+    this.hangAsked = true;
+    fetch(import.meta.env.BASE_URL + HANG_FILE)
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+      .then((bytes) => new Promise<AudioBuffer>((done, fail) => void s.ctx.decodeAudioData(bytes, done, fail)?.catch(fail)))
+      .then((buffer) => {
+        // some decoders put a few hundredths of a second of their own in front of an MP3:
+        // find where the first strike really begins and move every start by the difference
+        const d = buffer.getChannelData(0);
+        let i = 0;
+        const end = Math.min(d.length, Math.floor(buffer.sampleRate * (HANG_LEAD + 0.5)));
+        while (i < end && Math.abs(d[i]) < 0.05) i++;
+        const shift = i / buffer.sampleRate - (HANG_LEAD + 0.003);
+        s.hang = { buffer, shift: Math.abs(shift) < 0.15 ? shift - 0.002 : 0 };
+      })
+      .catch(() => {
+        this.hangAsked = false; // offline, perhaps: try again the next time a handpan piece is chosen
+      });
   }
 
   setVolume(v: number) {
@@ -513,6 +714,17 @@ export class AudioEngine {
     const g = this.muted ? 0 : taper * this.duck * 1.4;
     this.master.gain.cancelScheduledValues(now);
     this.master.gain.setTargetAtTime(g, now, Math.max(seconds / 3, 0.02));
+  }
+
+  /** Stop for good (the page is being torn down). */
+  dispose() {
+    clearInterval(this.timer);
+    this.carrier?.pause();
+    void this.shared?.ctx.close().catch(() => undefined);
+    this.shared = null;
+    this.master = null;
+    this.scapes = [];
+    this.current = null;
   }
 
   suspend() {

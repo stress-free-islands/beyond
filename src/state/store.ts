@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { EnvId } from '../content/types';
+import type { ScapeId } from '../audio/soundscapes';
 import type { CameraMode, RigSnapshot } from '../engine/camera/Director';
 import type { QualityPref } from '../engine/quality';
 
@@ -18,7 +19,7 @@ export interface Settings {
   volume: number;
   muted: boolean;
   /** 'auto' follows the place you are in */
-  music: 'auto' | EnvId;
+  music: 'auto' | ScapeId;
   motion: Motion;
   /** camera pace in Free Wander and Stillness */
   speed: number;
@@ -87,7 +88,7 @@ export interface AppState {
   sleepEndsAt: number | null;
   asleep: boolean;
   /** which soundscape is actually playing */
-  scene: EnvId;
+  scene: ScapeId;
 }
 
 /** Live session state, written by the experience controller and read by the interface. */

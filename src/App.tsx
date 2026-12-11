@@ -13,6 +13,8 @@ import { XpContext } from './ui/xp';
 /** Development shortcut: /?go=journey:beyond-earth@120  ·  /?go=wander:saturn:1  ·  /?go=still:moon  ·  /?go=home */
 async function devJump(xp: Experience, go: string) {
   const [kind, a, b] = go.split(':');
+  // no Begin button on this road in, so the first touch or key starts the sound
+  for (const type of ['pointerdown', 'keydown'] as const) window.addEventListener(type, () => xp.audio.start(), { once: true });
   await xp.boot();
   useApp.setState({ screen: 'home' });
   if (kind === 'journey') {

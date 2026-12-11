@@ -66,7 +66,9 @@ GitHub Pages, or `localhost`); from a plain `http://` LAN address *Add to Home S
 | **Stillness** | Stay in one place indefinitely. Saved places ("Your places") live here. |
 
 Eight environments, each with its own soundscape: Earth Orbit, Lunar Silence, Martian Sunset, Jupiter's Embrace,
-Saturn's Serenity, Frozen Sanctuary (Enceladus), Blue Frontier (Neptune), Into Infinity.
+Saturn's Serenity, Frozen Sanctuary (Enceladus), Blue Frontier (Neptune), Into Infinity. Or, in place of the
+music of the place, one of four pieces for handpan: Slow Orbit, Weightless, Deep Field, and Still Point (a sound bath, with singing
+bowls).
 
 Also: breathing guide with an adjustable breath length, sleep timer (sound and picture fade out together),
 favourites, optional reflections, motion settings (full / gentle / stationary — the default follows the system's
@@ -110,9 +112,11 @@ The interface fades away after a few seconds without input and returns when you 
 - **HDR → bloom → ACES tone mapping**, MSAA, film grain. Resolution adapts automatically to hold the frame rate.
 - **Camera**: every input only moves a target; the camera follows through critically damped springs. Journeys are
   keyframes turned into monotone cubic splines (they cannot overshoot a key), with shots cross-blended in pose space.
-- **Audio**: fully generative Web Audio (`src/audio`). No audio files: pads, felt-piano, bells, drones and
-  filtered-noise textures are synthesised and scheduled from a few rules per soundscape, through a generated
-  convolution reverb, so nothing loops and there is nothing to license.
+- **Audio**: generative Web Audio (`src/audio`). Pads, felt-piano, bells, drones and filtered-noise textures are
+  synthesised and scheduled from a few rules per soundscape, through a generated convolution reverb, so nothing
+  loops. The only audio file is the handpan: 27 recorded strikes of a real Hang (public domain, from
+  [FreePats](https://freepats.zenvoid.org/ChromaticPercussion/hang.html)), which the handpan pieces play note by
+  note in four-bar phrases they make up as they go. `scripts/build-handpan.mjs` builds that file.
 - Worlds load lazily, in the dark between scenes, and only the three most recent stay in GPU memory.
 
 ```
