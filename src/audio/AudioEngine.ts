@@ -378,6 +378,8 @@ export class AudioEngine {
   private volume = 0.7;
   private muted = false;
   private duck = 1;
+  private held = false;
+  private carrier: HTMLAudioElement | null = null;
   current: EnvId | null = null;
 
   get running() {
@@ -392,6 +394,7 @@ export class AudioEngine {
     }
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;
+    this.claimSpeaker();
     const ctx = new Ctx({ latencyHint: 'playback' });
     const master = ctx.createGain();
     master.gain.value = 0;
@@ -417,6 +420,55 @@ export class AudioEngine {
     this.timer = window.setInterval(() => this.tick(), 280);
     void ctx.resume();
     if (this.want) this.setScene(this.want);
+    // Phones stop the sound when a call comes in, the screen locks or the browser is put away, and
+    // do not always start it again by themselves: pick it back up on return and on the next touch.
+    const revive = () => this.revive();
+    for (const type of ['pointerdown', 'touchend', 'keydown'] as const) window.addEventListener(type, revive, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.revive();
+    });
+    ctx.addEventListener('statechange', () => {
+      if (document.visibilityState === 'visible') this.revive();
+    });
+  }
+
+  /**
+   * On an iPhone or iPad, sound made in the page (rather than played from a file) counts as an
+   * alert, like a keyboard click, and the ring/silent switch mutes it. Music should play like
+   * music: say so where the browser lets a page say it, and elsewhere keep a silent track looping
+   * in an ordinary player, which moves the whole page onto the media channel.
+   */
+  private claimSpeaker() {
+    const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+    if (session) {
+      try {
+        session.type = 'playback';
+      } catch {
+        /* an older or stricter browser: the silent track below still does it */
+      }
+    }
+    const apple = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (!apple || this.carrier) return;
+    // one second of silence, written out as a WAV file
+    const rate = 8000, bytes = new Uint8Array(44 + rate * 2), view = new DataView(bytes.buffer);
+    const tag = (at: number, text: string) => [...text].forEach((ch, i) => view.setUint8(at + i, ch.charCodeAt(0)));
+    tag(0, 'RIFF'); view.setUint32(4, 36 + rate * 2, true); tag(8, 'WAVEfmt '); view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true); view.setUint16(34, 16, true); tag(36, 'data'); view.setUint32(40, rate * 2, true);
+    const el = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })));
+    el.loop = true;
+    el.preload = 'auto';
+    el.setAttribute('playsinline', '');
+    el.setAttribute('x-webkit-airplay', 'deny');
+    void el.play().catch(() => undefined);
+    this.carrier = el;
+  }
+
+  /** Start the sound again if the device stopped it and nobody asked for quiet. */
+  private revive() {
+    if (!this.shared || this.held) return;
+    if (this.shared.ctx.state !== 'running') void this.shared.ctx.resume().catch(() => undefined);
+    if (this.carrier?.paused) void this.carrier.play().catch(() => undefined);
   }
 
   private tick() {
@@ -464,11 +516,15 @@ export class AudioEngine {
   }
 
   suspend() {
+    this.held = true;
     void this.shared?.ctx.suspend();
+    this.carrier?.pause();
   }
 
   resume() {
+    this.held = false;
     void this.shared?.ctx.resume();
+    if (this.carrier?.paused) void this.carrier.play().catch(() => undefined);
   }
 
   /** A long, dark, diffuse hall: decaying noise whose top end fades faster than its body. */
