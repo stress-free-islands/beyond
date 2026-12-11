@@ -44,11 +44,14 @@ vec3 marsSky(vec3 d, bool disc){
   vec3 col = mix(zenith, horizon, exp(-y * 3.4));
   // at dusk the whole sky dims away from the sun
   col *= .2 + .8 * exp(-ang * 1.15);
-  // fine dust scatters blue light forward: a cool aureole around the setting sun
-  vec3 blue = vec3(.24, .43, .86);
+  // fine dust scatters blue light forward: a cool aureole around the setting sun. It takes the
+  // place of the dust's own colour there rather than adding to it, or the two sum to a pale grey
+  float aur = exp(-ang * 3.1);
+  col *= 1. - .78 * aur;
+  vec3 blue = vec3(.07, .27, 1.);
   float low = .35 + .65 * exp(-y * 2.2);
-  col += blue * (exp(-ang * 4.6) * .8 + exp(-ang * 13.) * 1.35) * low;
-  col += vec3(.62, .78, 1.) * exp(-ang * 40.) * 1.1;
+  col += blue * (aur * 1.05 + exp(-ang * 10.) * 1.2) * low;
+  col += vec3(.36, .62, 1.) * exp(-ang * 34.) * .8;
   if (disc) col += vec3(1., .97, .93) * smoothstep(uSunRad * 1.2, uSunRad * .8, ang) * 34.;
   // the thickest dust hugs the ground and swallows light
   col *= mix(vec3(.5, .4, .36), vec3(1.), smoothstep(0., .07, y));
